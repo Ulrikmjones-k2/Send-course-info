@@ -18,13 +18,19 @@ def webhook():
 
     payload = data.get('payload', {})
     
-    # Stop script if status[id] is not 2
-    status = payload.get('status', {})
-    status_id = status.get('id', None)
-    if status_id != 2:
-        print(f'[INFO] Skipping processing because status[id] is {status_id} (not 2)')
-        logging.info(f'[INFO] Skipping processing because status[id] is {status_id} (not 2)')
-        return jsonify({'status': 'skipped', 'message': f'Status id is {status_id}, not 2'}), 200
+    # Check payload_changes for status\/id change to 2
+    payload_changes = data.get('payload_changes', [])
+    status_changed_to_2 = False
+    
+    for change in payload_changes:
+        if change.get('key') == 'status\/id' and change.get('to') == 2:
+            status_changed_to_2 = True
+            break
+    
+    if not status_changed_to_2:
+        print('[INFO] Skipping processing because status/id did not change to 2 in payload_changes')
+        logging.info('[INFO] Skipping processing because status/id did not change to 2 in payload_changes')
+        return jsonify({'status': 'skipped', 'message': 'Status id did not change to 2'}), 200
     
     print(f'[DEBUG] Payload keys: {list(payload.keys())}')
     logging.debug(f'[DEBUG] Payload keys: {list(payload.keys())}')

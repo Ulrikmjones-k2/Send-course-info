@@ -28,13 +28,19 @@ def main(req: func.HttpRequest) -> func.HttpResponse:
 
         payload = req_body.get('payload', {})
         
-        # Stop script if status[id] is not 2
-        status = payload.get('status', {})
-        status_id = status.get('id', None)
-        if status_id != 2:
-            logging.info(f'[INFO] Skipping processing because status[id] is {status_id} (not 2)')
+        # Check payload_changes for status\/id change to 2
+        payload_changes = req_body.get('payload_changes', [])
+        status_changed_to_2 = False
+        
+        for change in payload_changes:
+            if change.get('key') == 'status\/id' and change.get('to') == 2:
+                status_changed_to_2 = True
+                break
+        
+        if not status_changed_to_2:
+            logging.info('[INFO] Skipping processing because status/id did not change to 2 in payload_changes')
             return func.HttpResponse(
-                json.dumps({'status': 'skipped', 'message': f'Status id is {status_id}, not 2'}),
+                json.dumps({'status': 'skipped', 'message': 'Status id did not change to 2'}),
                 status_code=200,
                 mimetype="application/json"
             )
@@ -62,45 +68,56 @@ def main(req: func.HttpRequest) -> func.HttpResponse:
         seen_emails = set()
         gatherings = payload.get('gatherings', [])
         logging.info(f'[INFO] Found {len(gatherings)} gatherings in payload')
-        
         for idx, gathering in enumerate(gatherings):
             instructors = gathering.get('instructors', [])
             logging.info(f'[DEBUG] Gathering {idx+1}: {len(instructors)} instructors')
-            
             for instructor in instructors:
-                instructor_email = instructor.get('email', None)
-                if instructor_email and instructor_email not in seen_emails:
-                    instructors_data.append(instructor)
-                    seen_emails.add(instructor_email)
+                name = instructor.get('name')
+                email = instructor.get('email')
+                if not email:
+                    logging.warning(f'[WARNING] Instructor {name} has no email, skipping.')
+                    continue
+                if email in seen_emails:
+                    logging.debug(f'[DEBUG] Duplicate instructor email found: {email}, skipping.')
+                    continue
+                logging.info(f'[INFO] Adding instructor: name={name}, email={email}')
+                instructor_data = {
+                    'name': name,
+                    'email': email
+                }
+                instructors_data.append(instructor_data)
+                seen_emails.add(email)
 
-        # Format the data
+        data = {
+            'coursedate_id': str(coursedate_id),
+            'title': str(title),
+            'start_at': start_at,
+            'end_at': end_at,
+            'start_time_at': str(start_time_at),
+            'end_time_at': str(end_time_at),
+            'course_id': str(course_id),
+            'avdeling': str(avdeling),
+            'test_p_dato': str(test_p_dato),
+            'lesson_hours': str(lesson_hours),
+            'instructors': instructors_data
+        }
+
         try:
-            formatted_data = format_data(payload)
-            logging.info('[INFO] Data formatted successfully')
+            format_data(data)
         except Exception as e:
-            logging.error(f'[ERROR] Failed to format data: {e}')
+            logging.error(f'[ERROR] Exception in format_data: {e}')
             return func.HttpResponse(
-                json.dumps({'status': 'error', 'message': f'Data formatting failed: {str(e)}'}),
+                json.dumps({'status': 'error', 'message': str(e)}),
                 status_code=500,
                 mimetype="application/json"
             )
 
-        # Send email with formatted data
-        try:
-            email_result = send_email(formatted_data)
-            logging.info('[INFO] Email sent successfully')
-            return func.HttpResponse(
-                json.dumps({'status': 'success', 'message': 'Course info processed and email sent successfully'}),
-                status_code=200,
-                mimetype="application/json"
-            )
-        except Exception as e:
-            logging.error(f'[ERROR] Failed to send email: {e}')
-            return func.HttpResponse(
-                json.dumps({'status': 'error', 'message': f'Email sending failed: {str(e)}'}),
-                status_code=500,
-                mimetype="application/json"
-            )
+        logging.info('[INFO] Data formatted and emails processed successfully.')
+        return func.HttpResponse(
+            json.dumps({'status': 'success'}),
+            status_code=202,
+            mimetype="application/json"
+        )
 
     except Exception as e:
         logging.error(f'[ERROR] Unexpected error: {e}')
