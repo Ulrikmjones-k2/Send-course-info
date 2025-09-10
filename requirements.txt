@@ -1,0 +1,6 @@
+flask
+babel
+pyodbc
+azure-functions
+python-dotenv
+msal

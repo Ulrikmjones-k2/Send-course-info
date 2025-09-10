@@ -1,0 +1,108 @@
+from sendEmail import send_email
+from babel.dates import format_date
+import datetime
+from connection import DatabaseConnection
+
+def format_data(data):
+    """
+    Format the incoming data.
+    """
+    # Format test_p_dato to standardized weekday names
+    weekday_map = {
+        'man': 'Mandager', 'mandag': 'Mandager', 'mandager': 'Mandager',
+        'tir': 'Tirsdager', 'tirsdag': 'Tirsdager', 'tirsdager': 'Tirsdager',
+        'ons': 'Onsdager', 'onsdag': 'Onsdager', 'onsdager': 'Onsdager',
+        'tor': 'Torsdager', 'torsdag': 'Torsdager', 'torsdager': 'Torsdager',
+        'fre': 'Fredager', 'fredag': 'Fredager', 'fredager': 'Fredager',
+        'lør': 'Lørdager', 'lørdag': 'Lørdager', 'lørdager': 'Lørdager',
+        'søn': 'Søndager', 'søndag': 'Søndager', 'søndager': 'Søndager'
+    }
+    if 'test_p_dato' in data and data['test_p_dato']:
+        raw_days = data['test_p_dato'].lower().replace(' ', '').split('+')
+        formatted_days = []
+        for day in raw_days:
+            formatted = weekday_map.get(day, day)
+            formatted_days.append(formatted)
+        data['test_p_dato'] = ', '.join(formatted_days)
+        print('Formatted test_p_dato:', data['test_p_dato'])
+
+    # Update coursedate_id for long-term courses
+    if data['course_id'] == "49019":
+        data['coursedate_id'] = data['coursedate_id'] + "-1"
+        print('Updated coursedate_id for course 49019:', data['coursedate_id'])
+
+    # Map avdeling number to location name
+    avdeling_map = {
+        "203": "Tønsberg",
+        "204": "Porsgrunn",
+        "210": "Drammen",
+        "220": "Sandvika",
+        "221": "Oslo, Bryn",
+        "222": "Fredrikstad",
+        "231": "Bergen",
+        "241": "Trondheim",
+        "251": "Nettundervisning"
+    }
+    if 'avdeling' not in data or data['avdeling'] not in avdeling_map:
+        print('Avdeling not in list, exiting function.')
+        return
+    data['avdeling'] = avdeling_map[data['avdeling']]
+    print('Mapped avdeling:', data['avdeling'])
+        
+    # Format dates
+    date_obj = datetime.datetime.strptime(data['start_at'], "%Y-%m-%d").date()
+    data['start_at'] = format_date(date_obj, format='d. MMM yyyy', locale='nb')
+    print('Formatted start_at:', data['start_at'])
+    date_obj = datetime.datetime.strptime(data['end_at'], "%Y-%m-%d").date()
+    data['end_at'] = format_date(date_obj, format='d. MMM yyyy', locale='nb')
+    print('Formatted end_at:', data['end_at'])
+
+    # Format time
+    data['start_time_at'] = data['start_time_at'].rsplit(':', 1)[0]
+    print('Formatted start_time_at:', data['start_time_at'])
+    data['end_time_at'] = data['end_time_at'].rsplit(':', 1)[0]
+    print('Formatted end_time_at:', data['end_time_at'])
+    data['time'] = f"{data['start_time_at']}-{data['end_time_at']}"
+
+    # Send email for each instructor only if info_sent is not already 1
+    db = DatabaseConnection()
+    conn = db.get_connection()
+    cursor = conn.cursor()
+    # Get coursedate_id once for the whole course
+    cursor.execute("SELECT id FROM office_groups WHERE coursedate_id = ?", data['coursedate_id'])
+    coursedate_row = cursor.fetchone()
+    if not coursedate_row:
+        print(f"Coursedate with coursedate_id {data['coursedate_id']} not found. Skipping all instructors for this course.")
+        cursor.close()
+        conn.close()
+        return
+    db_coursedate_id = coursedate_row[0]
+
+    for instructor in data['instructors']:
+        print('Formatted instructor:', instructor)
+        data['current_instructor'] = instructor
+        # Get instructor_id
+        cursor.execute("SELECT id FROM office_users WHERE email = ? AND user_type = 'Instructor'", instructor['email'])
+        instructor_row = cursor.fetchone()
+        if not instructor_row:
+            print(f"Instructor with email {instructor['email']} not found.")
+            continue
+        instructor_id = instructor_row[0]
+        # Check info_sent
+        cursor.execute("SELECT info_sent FROM office_group_members WHERE office_group_id = ? AND office_user_id = ? AND member_role = ?", db_coursedate_id, instructor_id, 'Owner')
+        info_sent_row = cursor.fetchone()
+        if info_sent_row and info_sent_row[0] == 1:
+            print(f"Info already sent for instructor_id {instructor_id} and office_group_id {db_coursedate_id}. Skipping email.")
+            continue
+        # Send email
+        email_sent = send_email(data)
+        if email_sent:
+            cursor.execute(
+                "UPDATE office_group_members SET info_sent = 1 WHERE office_group_id = ? AND office_user_id = ? AND member_role = ?",
+                db_coursedate_id, instructor_id, 'Owner'
+            )
+            conn.commit()
+            print(f"Updated info_sent for instructor_id {instructor_id} and office_group_id {db_coursedate_id}.")
+    cursor.close()
+    conn.close()
+    return True
