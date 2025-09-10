@@ -1,6 +1,7 @@
 
 import os
 import pyodbc
+import logging
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -17,12 +18,14 @@ class DatabaseConnection:
         environment = os.getenv("ENVIRONMENT", "test")
         if self.verbose:
             print(f"Using environment: {environment}")
+            logging.info(f"Using environment: {environment}")
         if environment.lower() == "production":
             conn_string = os.environ.get("AZURE_SQL_PROD_CONNECTION_STRING")
         else:
             conn_string = os.environ.get("AZURE_SQL_TEST_CONNECTION_STRING")
         if self.verbose:
             print(f"Connection string for {environment} environment: {conn_string}")
+            logging.info(f"Connection string for {environment} environment: {conn_string}")
         if not conn_string:
             raise ValueError(f"No connection string found for environment: {environment}")
         return conn_string
@@ -35,6 +38,7 @@ class DatabaseConnection:
             conn = pyodbc.connect(self.connection_string)
             if self.verbose:
                 print("Database connection established.")
+                logging.info("Database connection established.")
             return conn
         except Exception as e:
             raise ConnectionError(f"Error connecting to database: {e}")
